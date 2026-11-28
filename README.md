@@ -9,7 +9,7 @@ A portable Windows timer that sends a one-time “继续” (continue) message t
 在 [GitHub Releases](https://github.com/GodloveALei/codex-resume-timer/releases/latest) 下载并双击 `CodexResumeTimer.exe`。图标已经内嵌，运行只需这一个文件。电脑需要安装并打开 Codex 桌面端。
 
 1. 在目标 Codex 对话中按 `Ctrl+Alt+L` 复制链接。
-2. 粘贴到工具，选填备注，设置延迟，点击「添加定时」。
+2. 粘贴到工具，选填备注，设置延迟（小时或分钟留空按 0 计算），点击「添加定时」。
 3. 重复添加其他对话。点某一行的「删除」会取消该项等待中的发送。
 
 建议保持工具及 Codex 桌面端运行，可最小化窗口或锁屏。使用旧版接口时需保持目标对话打开。默认在有定时时阻止系统自动睡眠。手动睡眠期间到点的定时会在唤醒后处理。关闭工具、注销或重启会清除未发送的定时。

@@ -44,7 +44,7 @@ internal sealed class ResumeTimerForm : Form
         BackColor = Paper;
         AutoScaleMode = AutoScaleMode.Font;
         StartPosition = FormStartPosition.CenterScreen;
-        MinimumSize = new Size(836, 600);
+        MinimumSize = new Size(836, 616);
         Size = MinimumSize;
         using (var icon = typeof(ResumeTimerForm).Assembly.GetManifestResourceStream("CodexResumeTimer.ico"))
             Icon = new Icon(icon);
@@ -366,7 +366,7 @@ internal sealed class ResumeTimerForm : Form
 
     private static NumericUpDown Number(int max, int value, string name)
     {
-        return new NumericUpDown
+        return new ZeroWhenEmptyNumericUpDown
         {
             Minimum = 0, Maximum = max, Value = value, Width = 65, TextAlign = HorizontalAlignment.Center,
             AccessibleName = name, Margin = new Padding(0, 0, 7, 0)
@@ -614,5 +614,16 @@ internal sealed class AlarmIllustration : Control
             g.FillEllipse(brush, x, y, width, height);
         if (stroke != null)
             g.DrawEllipse(stroke, x, y, width, height);
+    }
+}
+
+internal sealed class ZeroWhenEmptyNumericUpDown : NumericUpDown
+{
+    protected override void OnTextChanged(EventArgs e)
+    {
+        if (String.IsNullOrWhiteSpace(Text))
+            Value = Minimum;
+
+        base.OnTextChanged(e);
     }
 }
