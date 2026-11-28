@@ -18,8 +18,7 @@ internal static class Program
         {
             try
             {
-                using (var desktop = new DesktopConnection())
-                    desktop.CheckAsync(ChatTarget.Parse(args[1])).GetAwaiter().GetResult();
+                ResumeConnection.CheckAsync(ChatTarget.Parse(args[1])).GetAwaiter().GetResult();
                 Console.WriteLine("Codex confirmed the target chat. No message sent.");
                 return 0;
             }
@@ -340,7 +339,7 @@ internal sealed class DesktopConnection : IDisposable
     }
 }
 
-internal enum DeliveryState { Delivered, Submitted, Failed, Unconfirmed }
+internal enum DeliveryState { Delivered, Submitted, Queued, Failed, Unconfirmed }
 
 internal sealed class DeliveryReceipt
 {

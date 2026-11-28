@@ -213,8 +213,7 @@ internal sealed class ResumeTimerForm : Form
             link.ReadOnly = alias.ReadOnly = true;
             hours.Enabled = minutes.Enabled = false;
             SetNotice("正在验证目标对话…", false);
-            using (var desktop = new DesktopConnection())
-                await desktop.CheckAsync(target);
+            await ResumeConnection.CheckAsync(target);
             if (IsDisposed)
                 return;
 
@@ -273,8 +272,7 @@ internal sealed class ResumeTimerForm : Form
         DeliveryReceipt result;
         try
         {
-            using (var desktop = new DesktopConnection())
-                result = await desktop.SendAsync(row.Target);
+            result = await ResumeConnection.SendAsync(row.Target);
         }
         catch (Exception error)
         {
@@ -305,7 +303,7 @@ internal sealed class ResumeTimerForm : Form
             sleepInhibited = SetThreadExecutionState(0x80000001) != 0;
         if (!needed)
             ReleaseSleepRequest();
-        powerNote.Text = needed && !sleepInhibited ? "Windows 未能启用防睡眠" : "请保持目标对话打开，可最小化或锁屏";
+        powerNote.Text = needed && !sleepInhibited ? "Windows 未能启用防睡眠" : "建议保持 Codex 运行，可最小化或锁屏";
     }
 
     private void ReleaseSleepRequest()
@@ -388,7 +386,7 @@ internal sealed class ResumeTimerForm : Form
     }
 }
 
-internal enum ScheduleState { Waiting, Sending, Delivered, Submitted, Failed, Unconfirmed }
+internal enum ScheduleState { Waiting, Sending, Delivered, Submitted, Queued, Failed, Unconfirmed }
 
 internal sealed class ScheduleRow : RoundedPanel
 {
@@ -475,6 +473,7 @@ internal sealed class ScheduleRow : RoundedPanel
         {
             case DeliveryState.Delivered: SetState(ScheduleState.Delivered, receipt.Detail); break;
             case DeliveryState.Submitted: SetState(ScheduleState.Submitted, receipt.Detail); break;
+            case DeliveryState.Queued: SetState(ScheduleState.Queued, receipt.Detail); break;
             case DeliveryState.Failed: SetState(ScheduleState.Failed, receipt.Detail); break;
             default: SetState(ScheduleState.Unconfirmed, receipt.Detail); break;
         }
@@ -496,6 +495,9 @@ internal sealed class ScheduleRow : RoundedPanel
                 break;
             case ScheduleState.Submitted:
                 SetBadge("已提交", Color.FromArgb(217, 245, 229), Color.FromArgb(23, 91, 60));
+                break;
+            case ScheduleState.Queued:
+                SetBadge("已排队", Color.FromArgb(223, 237, 253), Color.FromArgb(38, 76, 124));
                 break;
             case ScheduleState.Failed:
                 SetBadge("未提交", Color.FromArgb(255, 226, 234), Color.FromArgb(130, 43, 67));
