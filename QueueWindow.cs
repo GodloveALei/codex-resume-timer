@@ -14,6 +14,8 @@ internal sealed class ResumeTimerForm : Form
     internal static readonly Color Muted = Color.FromArgb(98, 82, 126);
     internal static readonly Color Violet = Color.FromArgb(97, 62, 171);
     private static readonly Color Lavender = Color.FromArgb(231, 219, 255);
+    private static readonly Color FieldFill = Color.FromArgb(251, 249, 255);
+    private static readonly Color FieldBorder = Color.FromArgb(214, 202, 233);
 
     private readonly TextBox link = new TextBox { MaxLength = 4096, Dock = DockStyle.Fill };
     private readonly TextBox alias = new TextBox { MaxLength = 80, Dock = DockStyle.Fill };
@@ -32,8 +34,8 @@ internal sealed class ResumeTimerForm : Form
     private readonly Label powerNote = LabelText("", 9F, Muted);
     private readonly Label empty = LabelText("", 10.5F, Muted);
     private readonly Label titlePreview = LabelText("", 8.8F, Muted);
-    private readonly Button chinese = MakeButton("中文", Color.White, Violet);
-    private readonly Button english = MakeButton("EN", Violet, Paper);
+    private readonly RoundedButton chinese = MakeButton("中文", Color.White, Violet);
+    private readonly RoundedButton english = MakeButton("EN", Violet, Paper);
     private readonly List<Action> translations = new List<Action>();
     private readonly TableLayoutPanel list = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1 };
     private readonly ToolTip tips = new ToolTip { AutoPopDelay = 12000 };
@@ -65,7 +67,7 @@ internal sealed class ResumeTimerForm : Form
 
         var page = Grid(1, new Padding(21, 16, 21, 12));
         page.Dock = DockStyle.Fill;
-        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 112));
+        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 100));
         page.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         page.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
@@ -137,21 +139,26 @@ internal sealed class ResumeTimerForm : Form
 
     private Control BuildLanguageSwitch()
     {
+        var tray = new RoundedPanel(Color.FromArgb(246, 240, 255), 11)
+        {
+            Size = new Size(108, 34), Anchor = AnchorStyles.Top | AnchorStyles.Right,
+            Margin = new Padding(0, 4, 0, 0), Padding = new Padding(3)
+        };
         var selector = Grid(2, Padding.Empty);
-        selector.Size = new Size(106, 29);
-        selector.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-        selector.Margin = new Padding(0, 5, 0, 0);
+        selector.Dock = DockStyle.Fill;
         selector.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         selector.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         chinese.Dock = english.Dock = DockStyle.Fill;
-        chinese.Margin = english.Margin = Padding.Empty;
+        chinese.Margin = new Padding(0, 0, 1, 0);
+        english.Margin = new Padding(1, 0, 0, 0);
         chinese.AccessibleName = "中文";
         english.AccessibleName = "English";
         chinese.Click += (sender, args) => SetLanguage(false);
         english.Click += (sender, args) => SetLanguage(true);
         selector.Controls.Add(chinese, 0, 0);
         selector.Controls.Add(english, 1, 0);
-        return selector;
+        tray.Controls.Add(selector);
+        return tray;
     }
 
     private void SetLanguage(bool useEnglish)
@@ -169,12 +176,9 @@ internal sealed class ResumeTimerForm : Form
         UpdateQueue();
     }
 
-    private static void UpdateLanguageButton(Button button, bool selected)
+    private static void UpdateLanguageButton(RoundedButton button, bool selected)
     {
-        button.BackColor = selected ? Violet : Paper;
-        button.ForeColor = selected ? Color.White : Violet;
-        button.FlatAppearance.MouseOverBackColor = selected ? ControlPaint.Dark(Violet, 0.12F) : Lavender;
-        button.FlatAppearance.MouseDownBackColor = button.FlatAppearance.MouseOverBackColor;
+        button.SetColors(selected ? Color.White : Violet, selected ? Violet : Color.FromArgb(246, 240, 255));
         button.AccessibleDescription = selected ? UiText.Get("当前语言", "Current language") : null;
     }
 
@@ -193,53 +197,107 @@ internal sealed class ResumeTimerForm : Form
 
     private Control BuildEntry()
     {
-        var entry = Grid(1, new Padding(16, 12, 16, 8));
-        entry.Dock = DockStyle.Fill;
-        entry.AutoScroll = true;
+        var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Color.Transparent };
+        var entry = Grid(1, new Padding(18, 13, 18, 12));
+        entry.Dock = DockStyle.Top;
+        entry.AutoSize = true;
+        entry.AutoSizeMode = AutoSizeMode.GrowAndShrink;
         entry.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         var heading = TranslatedLabel("添加对话", "Add a chat", 15F, Ink, FontStyle.Bold);
-        heading.Margin = new Padding(0, 1, 0, 4);
+        heading.Margin = new Padding(0, 0, 0, 9);
         entry.Controls.Add(heading);
-        entry.Controls.Add(TranslatedLabel("对话链接或 ID", "Chat link or ID", 9.5F, Ink, FontStyle.Bold));
 
+        entry.Controls.Add(FieldLabel("对话链接或 ID", "Chat link or ID"));
         var linkRow = Grid(2, Padding.Empty);
-        linkRow.AutoSize = true;
+        linkRow.Height = 30;
         linkRow.Dock = DockStyle.Top;
         linkRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        linkRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 59));
-        link.Margin = new Padding(0, 8, 8, 5);
+        linkRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 62));
+        var linkFrame = InputFrame(link, 30);
+        linkFrame.Dock = DockStyle.Fill;
+        linkFrame.Margin = new Padding(0, 0, 7, 0);
         paste.Dock = DockStyle.Fill;
         paste.Margin = Padding.Empty;
-        paste.Height = 30;
-        linkRow.Controls.Add(link, 0, 0);
+        linkRow.Controls.Add(linkFrame, 0, 0);
         linkRow.Controls.Add(paste, 1, 0);
         entry.Controls.Add(linkRow);
+
         titlePreview.AutoSize = false;
         titlePreview.AutoEllipsis = true;
         titlePreview.Dock = DockStyle.Top;
         titlePreview.Height = 18;
-        titlePreview.Margin = new Padding(0, 2, 0, 4);
+        titlePreview.Margin = new Padding(0, 3, 0, 8);
         entry.Controls.Add(titlePreview);
 
-        entry.Controls.Add(TranslatedLabel("备注（选填）", "Label (optional)", 9.5F, Ink, FontStyle.Bold));
-        alias.Margin = new Padding(0, 3, 0, 4);
-        entry.Controls.Add(alias);
-        entry.Controls.Add(TranslatedLabel("发送文本（空白发送「继续」）", "Message (blank sends Continue)", 9.5F, Ink, FontStyle.Bold));
-        message.Margin = new Padding(0, 3, 0, 4);
-        entry.Controls.Add(message);
-        entry.Controls.Add(TranslatedLabel("延迟发送", "Send after", 9.5F, Ink, FontStyle.Bold));
-        var delay = Flow(hours, TranslatedLabel("小时", "hr", 9.5F, Muted),
-            minutes, TranslatedLabel("分钟", "min", 9.5F, Muted));
-        delay.Margin = new Padding(0, 3, 0, 6);
-        entry.Controls.Add(delay);
-        add.Dock = DockStyle.Top;
-        add.Height = 36;
-        add.Margin = new Padding(0, 0, 0, 10);
+        entry.Controls.Add(FieldLabel("备注（选填）", "Label (optional)"));
+        var aliasFrame = InputFrame(alias, 29);
+        aliasFrame.Dock = DockStyle.Top;
+        aliasFrame.Margin = new Padding(0, 0, 0, 9);
+        entry.Controls.Add(aliasFrame);
+
+        entry.Controls.Add(FieldLabel("发送文本（空白发送「继续」）", "Message (blank sends Continue)"));
+        var messageFrame = InputFrame(message, 49);
+        messageFrame.Dock = DockStyle.Top;
+        messageFrame.Margin = new Padding(0, 0, 0, 9);
+        entry.Controls.Add(messageFrame);
+
+        entry.Controls.Add(FieldLabel("延迟发送", "Send after"));
+        var hourFrame = InputFrame(hours, 29);
+        var minuteFrame = InputFrame(minutes, 29);
+        hourFrame.Width = minuteFrame.Width = 65;
+        hourFrame.Margin = minuteFrame.Margin = new Padding(0, 0, 6, 0);
+        var hourLabel = TranslatedLabel("小时", "hr", 9.5F, Muted);
+        var minuteLabel = TranslatedLabel("分钟", "min", 9.5F, Muted);
+        hourLabel.AutoSize = minuteLabel.AutoSize = false;
+        hourLabel.Size = new Size(40, 29);
+        minuteLabel.Size = new Size(42, 29);
+        hourLabel.TextAlign = minuteLabel.TextAlign = ContentAlignment.MiddleLeft;
+        hourLabel.Margin = new Padding(0, 0, 5, 0);
+        minuteLabel.Margin = Padding.Empty;
+        entry.Controls.Add(Flow(hourFrame, hourLabel, minuteFrame, minuteLabel));
+
+        add.Anchor = AnchorStyles.Top;
+        add.Size = new Size(174, 36);
+        add.Margin = new Padding(0, 13, 0, 8);
         entry.Controls.Add(add);
         notice.MaximumSize = new Size(240, 0);
+        notice.Margin = new Padding(0, 0, 0, 4);
         notice.AccessibleRole = AccessibleRole.StaticText;
+        notice.Visible = false;
         entry.Controls.Add(notice);
-        return entry;
+        scroll.Controls.Add(entry);
+        return scroll;
+    }
+
+    private Label FieldLabel(string chineseText, string englishText)
+    {
+        var label = TranslatedLabel(chineseText, englishText, 9.5F, Ink, FontStyle.Bold);
+        label.Margin = new Padding(0, 0, 0, 4);
+        return label;
+    }
+
+    private static RoundedPanel InputFrame(Control input, int height)
+    {
+        var numeric = input as NumericUpDown;
+        if (numeric != null)
+            numeric.BorderStyle = BorderStyle.None;
+        else
+            ((TextBox)input).BorderStyle = BorderStyle.None;
+
+        var frame = new RoundedPanel(FieldFill, 7)
+        {
+            Height = height, Outline = FieldBorder, Margin = Padding.Empty,
+            Padding = numeric != null ? new Padding(5, 6, 5, 3) : new Padding(8, 6, 8, 4)
+        };
+        input.BackColor = FieldFill;
+        input.ForeColor = Ink;
+        input.Margin = Padding.Empty;
+        input.Dock = DockStyle.Fill;
+        frame.Controls.Add(input);
+        frame.Enter += (sender, args) => { frame.Outline = Violet; frame.Invalidate(); };
+        frame.Leave += (sender, args) => { frame.Outline = FieldBorder; frame.Invalidate(); };
+        frame.Click += (sender, args) => input.Focus();
+        return frame;
     }
 
     private Control BuildList()
@@ -261,14 +319,14 @@ internal sealed class ResumeTimerForm : Form
 
         var scroll = new Panel { AutoScroll = true, Dock = DockStyle.Fill, Margin = Padding.Empty };
         list.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        empty.Padding = new Padding(16, 22, 16, 22);
+        var emptyPanel = new RoundedPanel(Paper, 12) { Height = 96, Dock = DockStyle.Top };
+        empty.Padding = new Padding(16, 14, 16, 14);
         empty.TextAlign = ContentAlignment.MiddleCenter;
-        empty.Dock = DockStyle.Top;
+        empty.Dock = DockStyle.Fill;
         empty.AutoSize = false;
-        empty.Height = 96;
-        empty.BackColor = Paper;
+        emptyPanel.Controls.Add(empty);
         scroll.Controls.Add(list);
-        scroll.Controls.Add(empty);
+        scroll.Controls.Add(emptyPanel);
         schedules.Controls.Add(scroll, 0, 1);
         return schedules;
     }
@@ -436,7 +494,7 @@ internal sealed class ResumeTimerForm : Form
 
     private void UpdateQueue()
     {
-        empty.Visible = jobs.Count == 0;
+        empty.Parent.Visible = jobs.Count == 0;
         int waiting = jobs.Count(job => job.State == ScheduleState.Waiting);
         int sending = jobs.Count(job => job.State == ScheduleState.Sending);
         summary.Text = jobs.Count == 0 ? UiText.Get("0 项", "0 timers") :
@@ -470,6 +528,7 @@ internal sealed class ResumeTimerForm : Form
         notice.ForeColor = error ? Color.FromArgb(151, 47, 67) : Muted;
         noticeMessage = message;
         notice.Text = message.Text;
+        notice.Visible = notice.Text.Length != 0;
     }
 
     protected override void OnFormClosing(FormClosingEventArgs args)
@@ -504,17 +563,9 @@ internal sealed class ResumeTimerForm : Form
         };
     }
 
-    internal static Button MakeButton(string text, Color color, Color background)
+    internal static RoundedButton MakeButton(string text, Color color, Color background)
     {
-        var button = new Button
-        {
-            Text = text, ForeColor = color, BackColor = background, FlatStyle = FlatStyle.Flat,
-            UseVisualStyleBackColor = false, UseMnemonic = false
-        };
-        button.FlatAppearance.BorderSize = 0;
-        button.FlatAppearance.MouseOverBackColor = ControlPaint.Light(background, 0.24F);
-        button.FlatAppearance.MouseDownBackColor = ControlPaint.Dark(background, 0.08F);
-        return button;
+        return new RoundedButton(text, color, background);
     }
 
     private static NumericUpDown Number(int max, int value, string name)
@@ -706,6 +757,7 @@ internal class RoundedPanel : Panel
 {
     private readonly int radius;
     internal Color Fill;
+    internal Color Outline;
 
     public RoundedPanel(Color color, int corner)
     {
@@ -719,22 +771,110 @@ internal class RoundedPanel : Panel
     protected override void OnPaintBackground(PaintEventArgs e)
     {
         base.OnPaintBackground(e);
+        if (Width <= 1 || Height <= 1)
+            return;
+
+        var smoothing = e.Graphics.SmoothingMode;
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         using (var brush = new SolidBrush(Fill))
-        using (var border = new GraphicsPath())
+        using (var border = MakeOutline(Width, Height, radius))
         {
-            float d = Math.Min(radius * 2, Math.Min(Width, Height));
-            if (d <= 0)
-                return;
-            border.AddArc(0, 0, d, d, 180, 90);
-            border.AddArc(Width - d, 0, d, d, 270, 90);
-            border.AddArc(Width - d, Height - d, d, d, 0, 90);
-            border.AddArc(0, Height - d, d, d, 90, 90);
-            border.CloseFigure();
-            var smoothing = e.Graphics.SmoothingMode;
-            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             e.Graphics.FillPath(brush, border);
-            e.Graphics.SmoothingMode = smoothing;
+            if (!Outline.IsEmpty)
+                using (var pen = new Pen(Outline))
+                    e.Graphics.DrawPath(pen, border);
         }
+        e.Graphics.SmoothingMode = smoothing;
+    }
+
+    internal static GraphicsPath MakeOutline(int width, int height, int radius)
+    {
+        var path = new GraphicsPath();
+        float d = Math.Min(radius * 2, Math.Min(width - 1, height - 1));
+        path.AddArc(0.5F, 0.5F, d, d, 180, 90);
+        path.AddArc(width - 0.5F - d, 0.5F, d, d, 270, 90);
+        path.AddArc(width - 0.5F - d, height - 0.5F - d, d, d, 0, 90);
+        path.AddArc(0.5F, height - 0.5F - d, d, d, 90, 90);
+        path.CloseFigure();
+        return path;
+    }
+}
+
+internal sealed class RoundedButton : Button
+{
+    private Color fill;
+    private bool hovering;
+    private bool pressed;
+
+    public RoundedButton(string text, Color textColor, Color background)
+    {
+        SetStyle(ControlStyles.SupportsTransparentBackColor | ControlStyles.OptimizedDoubleBuffer |
+            ControlStyles.ResizeRedraw, true);
+        BackColor = Color.Transparent;
+        UseVisualStyleBackColor = false;
+        FlatStyle = FlatStyle.Flat;
+        UseMnemonic = false;
+        Text = text;
+        SetColors(textColor, background);
+    }
+
+    internal void SetColors(Color textColor, Color background)
+    {
+        ForeColor = textColor;
+        fill = background;
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        if (Width <= 1 || Height <= 1)
+            return;
+
+        var fillColor = !Enabled ? Color.FromArgb(235, 229, 246) :
+            pressed ? ControlPaint.Dark(fill, 0.12F) :
+            hovering && fill != Color.White ? ControlPaint.Dark(fill, 0.05F) :
+            hovering ? ResumeTimerForm.Paper : fill;
+        var smoothing = e.Graphics.SmoothingMode;
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var path = RoundedPanel.MakeOutline(Width, Height, Height > 32 ? 9 : 7))
+        using (var brush = new SolidBrush(fillColor))
+            e.Graphics.FillPath(brush, path);
+        e.Graphics.SmoothingMode = smoothing;
+
+        TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle,
+            Enabled ? ForeColor : ResumeTimerForm.Muted,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding |
+            TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+        if (Focused && ShowFocusCues)
+            ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(ClientRectangle, -4, -4), ForeColor, fillColor);
+    }
+
+    protected override void OnMouseEnter(EventArgs e)
+    {
+        hovering = true;
+        base.OnMouseEnter(e);
+        Invalidate();
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        hovering = pressed = false;
+        base.OnMouseLeave(e);
+        Invalidate();
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        pressed = e.Button == MouseButtons.Left;
+        base.OnMouseDown(e);
+        Invalidate();
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        pressed = false;
+        base.OnMouseUp(e);
+        Invalidate();
     }
 }
 
