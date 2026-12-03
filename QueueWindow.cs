@@ -17,6 +17,11 @@ internal sealed class ResumeTimerForm : Form
 
     private readonly TextBox link = new TextBox { MaxLength = 4096, Dock = DockStyle.Fill };
     private readonly TextBox alias = new TextBox { MaxLength = 80, Dock = DockStyle.Fill };
+    private readonly TextBox message = new TextBox
+    {
+        Dock = DockStyle.Top, Multiline = true, AcceptsReturn = true, ScrollBars = ScrollBars.Vertical,
+        MaxLength = 8000, Height = 49
+    };
     private readonly NumericUpDown hours = Number(168, 1, "延迟小时数");
     private readonly NumericUpDown minutes = Number(59, 0, "延迟分钟数");
     private readonly CheckBox keepAwake = new CheckBox { Text = "有定时时防止自动睡眠", Checked = true, AutoSize = true };
@@ -25,11 +30,20 @@ internal sealed class ResumeTimerForm : Form
     private readonly Label notice = LabelText("", 9F, Muted);
     private readonly Label summary = LabelText("", 9F, Muted);
     private readonly Label powerNote = LabelText("", 9F, Muted);
-    private readonly Label empty = LabelText("列表还是空的\n添加对话和延迟后，可在这里查看倒计时。", 10.5F, Muted);
+    private readonly Label empty = LabelText("", 10.5F, Muted);
+    private readonly Label titlePreview = LabelText("", 8.8F, Muted);
+    private readonly Button chinese = MakeButton("中文", Color.White, Violet);
+    private readonly Button english = MakeButton("EN", Violet, Paper);
+    private readonly List<Action> translations = new List<Action>();
     private readonly TableLayoutPanel list = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1 };
     private readonly ToolTip tips = new ToolTip { AutoPopDelay = 12000 };
     private readonly Timer clock = new Timer { Interval = 250 };
+    private readonly Timer titleTimer = new Timer { Interval = 300 };
     private readonly List<ScheduleRow> jobs = new List<ScheduleRow>();
+    private UiText noticeMessage = "";
+    private string previewTitle;
+    private string lookupLink;
+    private Task<string> titleLookup;
     private bool binding;
     private bool sleepInhibited;
 
@@ -56,21 +70,23 @@ internal sealed class ResumeTimerForm : Form
         page.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         var header = new RoundedPanel(Lavender, 22) { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 12) };
-        var banner = Grid(2, new Padding(22, 10, 12, 10));
+        var banner = Grid(3, new Padding(22, 10, 12, 10));
         banner.Dock = DockStyle.Fill;
         banner.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         banner.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        banner.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 158));
+        banner.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 120));
+        banner.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 112));
         var words = Grid(1, Padding.Empty);
         words.Dock = DockStyle.Fill;
         words.RowStyles.Add(new RowStyle(SizeType.Percent, 60));
         words.RowStyles.Add(new RowStyle(SizeType.Percent, 40));
-        var title = LabelText("Codex 定时继续", 22F, Ink, FontStyle.Bold);
+        var title = TranslatedLabel("Codex 定时继续", "Codex Resume Timer", 22F, Ink, FontStyle.Bold);
         title.Anchor = AnchorStyles.Left | AnchorStyles.Bottom;
         words.Controls.Add(title, 0, 0);
-        words.Controls.Add(LabelText("为每个对话单独设好时间，到点发出「继续」。", 10F, Muted), 0, 1);
+        words.Controls.Add(TranslatedLabel("为每个对话定时发送消息。", "Schedule a message for each chat.", 10F, Muted), 0, 1);
         banner.Controls.Add(words, 0, 0);
         banner.Controls.Add(new AlarmIllustration { Dock = DockStyle.Fill }, 1, 0);
+        banner.Controls.Add(BuildLanguageSwitch(), 2, 0);
         header.Controls.Add(banner);
         page.Controls.Add(header, 0, 0);
 
@@ -95,55 +111,132 @@ internal sealed class ResumeTimerForm : Form
 
         Controls.Add(page);
         AcceptButton = add;
+        BindText(paste, "粘贴", "Paste");
+        BindText(add, "添加定时", "Add timer");
+        BindText(keepAwake, "有定时时防止自动睡眠", "Keep awake while timers are active");
+        BindText(empty, "列表还是空的\n添加对话和延迟后，可在这里查看倒计时。",
+            "No timers yet.\nAdd a chat and a delay to start a countdown.");
+        translations.Add(() =>
+        {
+            link.AccessibleName = UiText.Get("Codex 对话链接或 ID", "Codex chat link or ID");
+            alias.AccessibleName = UiText.Get("对话备注（选填）", "Chat label (optional)");
+            message.AccessibleName = UiText.Get("发送文本", "Message to send");
+            hours.AccessibleName = UiText.Get("延迟小时数", "Delay in hours");
+            minutes.AccessibleName = UiText.Get("延迟分钟数", "Delay in minutes");
+        });
+
         paste.Click += (sender, args) => PasteLink();
+        link.TextChanged += (sender, args) => LinkChanged();
+        titleTimer.Tick += async (sender, args) => await PreviewTitleAsync();
         add.Click += async (sender, args) => await AddAsync();
         keepAwake.CheckedChanged += (sender, args) => UpdateSleepRequest();
         clock.Tick += (sender, args) => Tick();
-        UpdateQueue();
+        SetLanguage(false);
         clock.Start();
+    }
+
+    private Control BuildLanguageSwitch()
+    {
+        var selector = Grid(2, Padding.Empty);
+        selector.Size = new Size(106, 29);
+        selector.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        selector.Margin = new Padding(0, 5, 0, 0);
+        selector.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        selector.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        chinese.Dock = english.Dock = DockStyle.Fill;
+        chinese.Margin = english.Margin = Padding.Empty;
+        chinese.AccessibleName = "中文";
+        english.AccessibleName = "English";
+        chinese.Click += (sender, args) => SetLanguage(false);
+        english.Click += (sender, args) => SetLanguage(true);
+        selector.Controls.Add(chinese, 0, 0);
+        selector.Controls.Add(english, 1, 0);
+        return selector;
+    }
+
+    private void SetLanguage(bool useEnglish)
+    {
+        UiText.English = useEnglish;
+        Text = UiText.Get("Codex 定时继续", "Codex Resume Timer");
+        UpdateLanguageButton(chinese, !useEnglish);
+        UpdateLanguageButton(english, useEnglish);
+        foreach (var translate in translations)
+            translate();
+        UpdateTitlePreview();
+        notice.Text = noticeMessage.Text;
+        foreach (var row in jobs)
+            row.RefreshLanguage();
+        UpdateQueue();
+    }
+
+    private static void UpdateLanguageButton(Button button, bool selected)
+    {
+        button.BackColor = selected ? Violet : Paper;
+        button.ForeColor = selected ? Color.White : Violet;
+        button.FlatAppearance.MouseOverBackColor = selected ? ControlPaint.Dark(Violet, 0.12F) : Lavender;
+        button.FlatAppearance.MouseDownBackColor = button.FlatAppearance.MouseOverBackColor;
+        button.AccessibleDescription = selected ? UiText.Get("当前语言", "Current language") : null;
+    }
+
+    private void BindText(Control control, string chineseText, string englishText)
+    {
+        translations.Add(() => control.Text = UiText.Get(chineseText, englishText));
+    }
+
+    private Label TranslatedLabel(string chineseText, string englishText, float size, Color color,
+        FontStyle style = FontStyle.Regular)
+    {
+        var label = LabelText("", size, color, style);
+        BindText(label, chineseText, englishText);
+        return label;
     }
 
     private Control BuildEntry()
     {
-        var entry = Grid(1, new Padding(16, 14, 16, 12));
+        var entry = Grid(1, new Padding(16, 12, 16, 8));
         entry.Dock = DockStyle.Fill;
         entry.AutoScroll = true;
         entry.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        var heading = LabelText("添加对话", 15F, Ink, FontStyle.Bold);
-        heading.Margin = new Padding(0, 1, 0, 12);
+        var heading = TranslatedLabel("添加对话", "Add a chat", 15F, Ink, FontStyle.Bold);
+        heading.Margin = new Padding(0, 1, 0, 4);
         entry.Controls.Add(heading);
-        entry.Controls.Add(LabelText("对话链接或 ID", 9.5F, Ink, FontStyle.Bold));
+        entry.Controls.Add(TranslatedLabel("对话链接或 ID", "Chat link or ID", 9.5F, Ink, FontStyle.Bold));
 
         var linkRow = Grid(2, Padding.Empty);
         linkRow.AutoSize = true;
         linkRow.Dock = DockStyle.Top;
         linkRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         linkRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 59));
-        link.AccessibleName = "Codex 对话链接或 ID";
         link.Margin = new Padding(0, 8, 8, 5);
         paste.Dock = DockStyle.Fill;
         paste.Margin = Padding.Empty;
-        paste.Height = 34;
+        paste.Height = 30;
         linkRow.Controls.Add(link, 0, 0);
         linkRow.Controls.Add(paste, 1, 0);
         entry.Controls.Add(linkRow);
-        var instruction = LabelText("在目标对话按 Ctrl+Alt+L 复制链接", 8.8F, Muted);
-        instruction.Margin = new Padding(0, 4, 0, 18);
-        entry.Controls.Add(instruction);
+        titlePreview.AutoSize = false;
+        titlePreview.AutoEllipsis = true;
+        titlePreview.Dock = DockStyle.Top;
+        titlePreview.Height = 18;
+        titlePreview.Margin = new Padding(0, 2, 0, 4);
+        entry.Controls.Add(titlePreview);
 
-        entry.Controls.Add(LabelText("备注（选填）", 9.5F, Ink, FontStyle.Bold));
-        alias.AccessibleName = "对话备注（选填）";
-        alias.Margin = new Padding(0, 5, 0, 17);
+        entry.Controls.Add(TranslatedLabel("备注（选填）", "Label (optional)", 9.5F, Ink, FontStyle.Bold));
+        alias.Margin = new Padding(0, 3, 0, 4);
         entry.Controls.Add(alias);
-        entry.Controls.Add(LabelText("延迟发送", 9.5F, Ink, FontStyle.Bold));
-        var delay = Flow(hours, LabelText("小时", 9.5F, Muted), minutes, LabelText("分钟", 9.5F, Muted));
-        delay.Margin = new Padding(0, 3, 0, 13);
+        entry.Controls.Add(TranslatedLabel("发送文本（空白发送「继续」）", "Message (blank sends Continue)", 9.5F, Ink, FontStyle.Bold));
+        message.Margin = new Padding(0, 3, 0, 4);
+        entry.Controls.Add(message);
+        entry.Controls.Add(TranslatedLabel("延迟发送", "Send after", 9.5F, Ink, FontStyle.Bold));
+        var delay = Flow(hours, TranslatedLabel("小时", "hr", 9.5F, Muted),
+            minutes, TranslatedLabel("分钟", "min", 9.5F, Muted));
+        delay.Margin = new Padding(0, 3, 0, 6);
         entry.Controls.Add(delay);
         add.Dock = DockStyle.Top;
-        add.Height = 40;
+        add.Height = 36;
         add.Margin = new Padding(0, 0, 0, 10);
         entry.Controls.Add(add);
-        notice.MaximumSize = new Size(252, 0);
+        notice.MaximumSize = new Size(240, 0);
         notice.AccessibleRole = AccessibleRole.StaticText;
         entry.Controls.Add(notice);
         return entry;
@@ -161,7 +254,7 @@ internal sealed class ResumeTimerForm : Form
         legend.Margin = new Padding(2, 0, 5, 10);
         legend.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         legend.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        legend.Controls.Add(LabelText("定时列表", 15F, Ink, FontStyle.Bold), 0, 0);
+        legend.Controls.Add(TranslatedLabel("定时列表", "Timers", 15F, Ink, FontStyle.Bold), 0, 0);
         summary.Anchor = AnchorStyles.Right;
         legend.Controls.Add(summary, 1, 0);
         schedules.Controls.Add(legend, 0, 0);
@@ -189,8 +282,56 @@ internal sealed class ResumeTimerForm : Form
         }
         catch (ExternalException)
         {
-            SetNotice("暂时无法读剪贴板，请试用 Ctrl+V。", true);
+            SetNotice(new UiText("暂时无法读剪贴板，请试用 Ctrl+V。", "Clipboard unavailable. Try Ctrl+V."), true);
         }
+    }
+
+    private void LinkChanged()
+    {
+        titleTimer.Stop();
+        lookupLink = previewTitle = null;
+        titleLookup = null;
+        UpdateTitlePreview();
+        if (!binding && !String.IsNullOrWhiteSpace(link.Text))
+            titleTimer.Start();
+    }
+
+    private async Task PreviewTitleAsync()
+    {
+        titleTimer.Stop();
+        Task<string> lookup = null;
+        try
+        {
+            lookup = LookupTitleAsync(ChatTarget.Parse(link.Text));
+            string title = await lookup;
+            if (!IsDisposed && ReferenceEquals(lookup, titleLookup))
+            {
+                previewTitle = title;
+                UpdateTitlePreview();
+            }
+        }
+        catch (Exception)
+        {
+            // The add action reports lookup errors. Partial links are normal while typing.
+        }
+    }
+
+    private Task<string> LookupTitleAsync(ChatTarget target)
+    {
+        if (lookupLink != target.Link || titleLookup == null || titleLookup.IsFaulted || titleLookup.IsCanceled)
+        {
+            lookupLink = target.Link;
+            titleLookup = ResumeConnection.CheckAsync(target);
+        }
+        return titleLookup;
+    }
+
+    private void UpdateTitlePreview()
+    {
+        titlePreview.Text = String.IsNullOrWhiteSpace(previewTitle)
+            ? UiText.Get("在目标对话按 Ctrl+Alt+L 复制链接", "Copy the chat link with Ctrl+Alt+L")
+            : previewTitle.Trim();
+        tips.SetToolTip(titlePreview, previewTitle);
     }
 
     private async Task AddAsync()
@@ -203,27 +344,34 @@ internal sealed class ResumeTimerForm : Form
             ChatTarget target = ChatTarget.Parse(link.Text);
             var delay = TimeSpan.FromMinutes((double)(hours.Value * 60 + minutes.Value));
             if (delay <= TimeSpan.Zero)
-                throw new ArgumentException("请至少设置 1 分钟延迟。");
+                throw new ArgumentException(UiText.Get("请至少设置 1 分钟延迟。", "Set a delay of at least 1 minute."));
             if (jobs.Any(job => job.IsActive && job.Target.Link == target.Link))
-                throw new ArgumentException("此对话已有定时。可删除原定时后重新添加。");
+                throw new ArgumentException(UiText.Get("此对话已有定时。可删除原定时后重新添加。",
+                    "This chat already has a timer. Remove it to schedule again."));
 
             string name = alias.Text.Trim();
+            string prompt = String.IsNullOrWhiteSpace(message.Text) ? UiText.Get("继续", "Continue") : message.Text;
+            if (prompt.IndexOf('\0') >= 0 || prompt.Length > message.MaxLength)
+                throw new ArgumentException(UiText.Get("发送文本过长或包含无效字符。", "The message is too long or contains an invalid character."));
+
             binding = true;
+            titleTimer.Stop();
             add.Enabled = paste.Enabled = false;
-            link.ReadOnly = alias.ReadOnly = true;
+            link.ReadOnly = alias.ReadOnly = message.ReadOnly = true;
             hours.Enabled = minutes.Enabled = false;
-            SetNotice("正在验证目标对话…", false);
-            await ResumeConnection.CheckAsync(target);
+            SetNotice(new UiText("正在验证目标对话…", "Checking the target chat…"), false);
+            string codexTitle = await LookupTitleAsync(target);
             if (IsDisposed)
                 return;
 
-            var row = new ScheduleRow(target, name, DateTimeOffset.UtcNow.Add(delay), tips, Remove);
+            var row = new ScheduleRow(target, name, codexTitle, prompt, DateTimeOffset.UtcNow.Add(delay), tips, Remove);
             jobs.Add(row);
             list.Controls.Add(row);
             UpdateQueue();
             link.Clear();
             alias.Clear();
-            SetNotice("已添加，可继续添加其他对话。", false);
+            message.Clear();
+            SetNotice(new UiText("已添加定时。", "Timer added."), false);
         }
         catch (Exception error)
         {
@@ -236,7 +384,7 @@ internal sealed class ResumeTimerForm : Form
             if (!IsDisposed)
             {
                 add.Enabled = paste.Enabled = true;
-                link.ReadOnly = alias.ReadOnly = false;
+                link.ReadOnly = alias.ReadOnly = message.ReadOnly = false;
                 hours.Enabled = minutes.Enabled = true;
             }
         }
@@ -267,12 +415,12 @@ internal sealed class ResumeTimerForm : Form
 
     private async void StartSend(ScheduleRow row)
     {
-        row.SetState(ScheduleState.Sending, "正在向这个对话提交「继续」。");
+        row.SetState(ScheduleState.Sending, new UiText("正在向对话提交消息。", "Submitting the message to the chat."));
         UpdateQueue();
         DeliveryReceipt result;
         try
         {
-            result = await ResumeConnection.SendAsync(row.Target);
+            result = await ResumeConnection.SendAsync(row.Target, row.Message);
         }
         catch (Exception error)
         {
@@ -291,8 +439,8 @@ internal sealed class ResumeTimerForm : Form
         empty.Visible = jobs.Count == 0;
         int waiting = jobs.Count(job => job.State == ScheduleState.Waiting);
         int sending = jobs.Count(job => job.State == ScheduleState.Sending);
-        summary.Text = jobs.Count == 0 ? "0 项" :
-            waiting + " 项等待 · " + sending + " 项发送中";
+        summary.Text = jobs.Count == 0 ? UiText.Get("0 项", "0 timers") :
+            String.Format(UiText.Get("{0} 项等待 · {1} 项发送中", "{0} waiting · {1} sending"), waiting, sending);
         UpdateSleepRequest();
     }
 
@@ -303,7 +451,9 @@ internal sealed class ResumeTimerForm : Form
             sleepInhibited = SetThreadExecutionState(0x80000001) != 0;
         if (!needed)
             ReleaseSleepRequest();
-        powerNote.Text = needed && !sleepInhibited ? "Windows 未能启用防睡眠" : "建议保持 Codex 运行，可最小化或锁屏";
+        powerNote.Text = needed && !sleepInhibited
+            ? UiText.Get("Windows 未能启用防睡眠", "Windows could not prevent sleep")
+            : UiText.Get("建议保持 Codex 运行，可最小化或锁屏", "Keep Codex running. You can minimize it or lock Windows.");
     }
 
     private void ReleaseSleepRequest()
@@ -315,10 +465,11 @@ internal sealed class ResumeTimerForm : Form
         }
     }
 
-    private void SetNotice(string message, bool error)
+    private void SetNotice(UiText message, bool error)
     {
         notice.ForeColor = error ? Color.FromArgb(151, 47, 67) : Muted;
-        notice.Text = message;
+        noticeMessage = message;
+        notice.Text = message.Text;
     }
 
     protected override void OnFormClosing(FormClosingEventArgs args)
@@ -326,8 +477,9 @@ internal sealed class ResumeTimerForm : Form
         if (args.CloseReason == CloseReason.UserClosing && jobs.Any(job => job.IsActive))
         {
             string message = jobs.Any(job => job.State == ScheduleState.Sending)
-                ? "关闭会取消等待中的定时。发送中的对话请在 Codex 核对。"
-                : "关闭会取消所有等待中的定时。";
+                ? UiText.Get("关闭会取消等待中的定时。发送中的对话请在 Codex 核对。",
+                    "Closing will cancel waiting timers. Check Codex for any message being sent.")
+                : UiText.Get("关闭会取消所有等待中的定时。", "Closing will cancel all waiting timers.");
             args.Cancel = MessageBox.Show(this, message, Text, MessageBoxButtons.OKCancel,
                 MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.OK;
         }
@@ -337,6 +489,7 @@ internal sealed class ResumeTimerForm : Form
         {
             ReleaseSleepRequest();
             clock.Dispose();
+            titleTimer.Dispose();
             tips.Dispose();
         }
     }
@@ -393,26 +546,34 @@ internal sealed class ScheduleRow : RoundedPanel
     private static readonly Color WaitingBackground = Color.FromArgb(240, 233, 255);
     private static readonly Color WaitingText = Color.FromArgb(86, 55, 148);
     private readonly Label status = ResumeTimerForm.LabelText("", 10.5F, WaitingText, FontStyle.Bold);
+    private readonly Label title = ResumeTimerForm.LabelText("", 10.8F, ResumeTimerForm.Ink, FontStyle.Bold);
     private readonly Label detail = ResumeTimerForm.LabelText("", 8.8F, ResumeTimerForm.Muted);
+    private readonly Label preview = ResumeTimerForm.LabelText("", 8.8F, ResumeTimerForm.Muted);
     private readonly Button delete = ResumeTimerForm.MakeButton("删除", ResumeTimerForm.Violet, Color.White);
     private readonly RoundedPanel pill = new RoundedPanel(WaitingBackground, 12);
     private readonly ToolTip tips;
+    private readonly string label;
+    private readonly string codexTitle;
+    private UiText stateMessage = "";
     internal readonly ChatTarget Target;
+    internal readonly string Message;
     internal DateTimeOffset SendAt { get; private set; }
     internal ScheduleState State { get; private set; }
     internal bool IsActive { get { return State == ScheduleState.Waiting || State == ScheduleState.Sending; } }
 
-    public ScheduleRow(ChatTarget target, string name, DateTimeOffset sendAt, ToolTip tooltips, Action<ScheduleRow> remove)
+    public ScheduleRow(ChatTarget target, string name, string codexTitle, string message, DateTimeOffset sendAt,
+        ToolTip tooltips, Action<ScheduleRow> remove)
         : base(Color.FromArgb(249, 245, 255), 14)
     {
         Target = target;
         SendAt = sendAt;
         tips = tooltips;
-        string shortId = target.Id.Substring(target.Id.Length - 8);
-        string display = name.Length == 0 ? "对话 " + shortId : name;
+        this.codexTitle = (codexTitle ?? "").Trim();
+        label = name.Length > 0 ? name : this.codexTitle;
+        Message = message;
         Margin = new Padding(0, 0, 5, 9);
         Dock = DockStyle.Top;
-        Height = 79;
+        Height = 87;
 
         var line = ResumeTimerForm.Grid(3, new Padding(11, 6, 9, 6));
         line.Dock = DockStyle.Fill;
@@ -422,9 +583,9 @@ internal sealed class ScheduleRow : RoundedPanel
         line.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 58));
         var labels = ResumeTimerForm.Grid(1, Padding.Empty);
         labels.Dock = DockStyle.Fill;
-        labels.RowStyles.Add(new RowStyle(SizeType.Percent, 52));
-        labels.RowStyles.Add(new RowStyle(SizeType.Percent, 48));
-        var title = ResumeTimerForm.LabelText(display, 10.8F, ResumeTimerForm.Ink, FontStyle.Bold);
+        labels.RowStyles.Add(new RowStyle(SizeType.Percent, 42));
+        labels.RowStyles.Add(new RowStyle(SizeType.Percent, 29));
+        labels.RowStyles.Add(new RowStyle(SizeType.Percent, 29));
         title.AutoSize = false;
         title.AutoEllipsis = true;
         title.TextAlign = ContentAlignment.BottomLeft;
@@ -434,10 +595,14 @@ internal sealed class ScheduleRow : RoundedPanel
         detail.AutoEllipsis = true;
         detail.TextAlign = ContentAlignment.TopLeft;
         detail.Dock = DockStyle.Fill;
-        detail.Margin = new Padding(0, 4, 5, 0);
+        detail.Margin = new Padding(0, 1, 5, 0);
+        preview.AutoSize = false;
+        preview.AutoEllipsis = true;
+        preview.Dock = DockStyle.Fill;
+        preview.Margin = new Padding(0, 1, 5, 0);
         labels.Controls.Add(title, 0, 0);
         labels.Controls.Add(detail, 0, 1);
-        tips.SetToolTip(title, display + "\n" + target.Link);
+        labels.Controls.Add(preview, 0, 2);
         line.Controls.Add(labels, 0, 0);
 
         pill.Anchor = AnchorStyles.Left | AnchorStyles.Right;
@@ -452,13 +617,12 @@ internal sealed class ScheduleRow : RoundedPanel
         delete.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         delete.Height = 31;
         delete.Margin = Padding.Empty;
-        delete.AccessibleName = "删除 " + display + " 的定时";
         delete.Click += (sender, args) => remove(this);
         line.Controls.Add(delete, 2, 0);
         Controls.Add(line);
 
-        SetState(ScheduleState.Waiting, "计划 " + sendAt.ToLocalTime().ToString("MM-dd HH:mm:ss"));
-        UpdateCountdown(DateTimeOffset.UtcNow);
+        string time = sendAt.ToLocalTime().ToString("MM-dd HH:mm:ss");
+        SetState(ScheduleState.Waiting, new UiText("计划 " + time, "Due " + time));
     }
 
     public void UpdateCountdown(DateTimeOffset now)
@@ -479,34 +643,52 @@ internal sealed class ScheduleRow : RoundedPanel
         }
     }
 
-    public void SetState(ScheduleState state, string message)
+    public void SetState(ScheduleState state, UiText message)
     {
         State = state;
-        detail.Text = message.Replace("\r", " ").Replace("\n", " ");
-        tips.SetToolTip(detail, message);
-        delete.Enabled = state != ScheduleState.Sending;
-        switch (state)
+        stateMessage = message;
+        RefreshLanguage();
+    }
+
+    public void RefreshLanguage()
+    {
+        title.Text = label.Length > 0 ? label :
+            UiText.Get("对话 ", "Chat ") + Target.Id.Substring(Target.Id.Length - 8);
+        string titleTip = codexTitle.Length > 0 && codexTitle != title.Text
+            ? title.Text + "\n" + codexTitle : title.Text;
+        tips.SetToolTip(title, titleTip + "\n" + Target.Link);
+        string text = stateMessage.Text;
+        detail.Text = text.Replace("\r", " ").Replace("\n", " ");
+        tips.SetToolTip(detail, text);
+        string sample = Message.Length <= 300 ? Message : Message.Substring(0, 300) + "…";
+        preview.Text = UiText.Get("消息 · ", "Message · ") + sample.Replace("\r", " ").Replace("\n", " ");
+        tips.SetToolTip(preview, sample);
+        delete.Text = UiText.Get("删除", "Remove");
+        delete.AccessibleName = UiText.Get("删除定时 ", "Remove timer for ") + title.Text;
+        delete.Enabled = State != ScheduleState.Sending;
+        switch (State)
         {
             case ScheduleState.Sending:
-                SetBadge("发送中", Color.FromArgb(223, 237, 253), Color.FromArgb(38, 76, 124));
+                SetBadge(UiText.Get("发送中", "Sending"), Color.FromArgb(223, 237, 253), Color.FromArgb(38, 76, 124));
                 break;
             case ScheduleState.Delivered:
-                SetBadge("已送达", Color.FromArgb(217, 245, 229), Color.FromArgb(23, 91, 60));
+                SetBadge(UiText.Get("已送达", "Delivered"), Color.FromArgb(217, 245, 229), Color.FromArgb(23, 91, 60));
                 break;
             case ScheduleState.Submitted:
-                SetBadge("已提交", Color.FromArgb(217, 245, 229), Color.FromArgb(23, 91, 60));
+                SetBadge(UiText.Get("已提交", "Submitted"), Color.FromArgb(217, 245, 229), Color.FromArgb(23, 91, 60));
                 break;
             case ScheduleState.Queued:
-                SetBadge("已排队", Color.FromArgb(223, 237, 253), Color.FromArgb(38, 76, 124));
+                SetBadge(UiText.Get("已排队", "Queued"), Color.FromArgb(223, 237, 253), Color.FromArgb(38, 76, 124));
                 break;
             case ScheduleState.Failed:
-                SetBadge("未提交", Color.FromArgb(255, 226, 234), Color.FromArgb(130, 43, 67));
+                SetBadge(UiText.Get("未提交", "Failed"), Color.FromArgb(255, 226, 234), Color.FromArgb(130, 43, 67));
                 break;
             case ScheduleState.Unconfirmed:
-                SetBadge("待核对", Color.FromArgb(255, 238, 204), Color.FromArgb(105, 67, 19));
+                SetBadge(UiText.Get("待核对", "Check chat"), Color.FromArgb(255, 238, 204), Color.FromArgb(105, 67, 19));
                 break;
             default:
                 SetBadge("", WaitingBackground, WaitingText);
+                UpdateCountdown(DateTimeOffset.UtcNow);
                 break;
         }
     }

@@ -58,13 +58,13 @@ internal sealed class ChatTarget
         if (!Uri.TryCreate(value, UriKind.Absolute, out uri) || uri.Scheme != "codex" ||
             uri.Host != "threads" || uri.UserInfo.Length != 0 || !uri.IsDefaultPort ||
             !Guid.TryParseExact(uri.AbsolutePath.TrimStart('/'), "D", out id) || id == Guid.Empty)
-            throw new ArgumentException("请粘贴 Codex 的「复制深层链接」，或输入完整的对话 ID。");
+            throw new ArgumentException(UiText.Get("请粘贴 Codex 的「复制深层链接」，或输入完整的对话 ID。", "Paste a Codex chat link or enter the full chat ID."));
 
         var host = System.Web.HttpUtility.ParseQueryString(uri.Query)["hostId"];
         if (String.IsNullOrEmpty(host))
             host = "local";
         if (!Regex.IsMatch(host, @"\A[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}\z"))
-            throw new ArgumentException("链接中的主机 ID 无法识别，请重新复制对话链接。");
+            throw new ArgumentException(UiText.Get("链接中的主机 ID 无法识别，请重新复制对话链接。", "The link contains an invalid host ID. Copy the chat link again."));
         return new ChatTarget(id, host);
     }
 
@@ -76,7 +76,6 @@ internal sealed class ChatTarget
 
 internal sealed class DesktopConnection : IDisposable
 {
-    public const string Message = "继续";
     private const string OwnerMethod = "thread-owner-discovery";
     private const string SettingsMethod = "thread-follower-read-model-settings";
     private const string SendMethod = "thread-follower-start-turn";
@@ -91,17 +90,18 @@ internal sealed class DesktopConnection : IDisposable
         pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
     }
 
-    public async Task CheckAsync(ChatTarget target)
+    public async Task<string> CheckAsync(ChatTarget target)
     {
         var owner = await ConnectToOwnerAsync(target).ConfigureAwait(false);
         var response = await RequestAsync(SettingsMethod, 1, new { conversationId = target.Id },
             owner, RemoteHost(target), 5000).ConfigureAwait(false);
         var settings = Child(Child(response, "result"), "settings");
         if (!Success(response, SettingsMethod, owner) || settings == null)
-            throw new InvalidOperationException("桌面端未能验证该对话。请打开目标对话后重试。");
+            throw new InvalidOperationException(UiText.Get("桌面端未能验证该对话。请打开目标对话后重试。", "Codex could not verify this chat. Open it in the desktop app and try again."));
+        return Value(settings, "title") ?? Value(settings, "name");
     }
 
-    public async Task<DeliveryReceipt> SendAsync(ChatTarget target)
+    public async Task<DeliveryReceipt> SendAsync(ChatTarget target, string message)
     {
         string owner = await ConnectToOwnerAsync(target).ConfigureAwait(false);
         string messageId = Guid.NewGuid().ToString("D");
@@ -129,7 +129,7 @@ internal sealed class DesktopConnection : IDisposable
                         request = new
                         {
                             threadId = target.Id, clientUserMessageId = messageId,
-                            input = new[] { new { type = "text", text = Message, text_elements = new object[0] } }
+                            input = new[] { new { type = "text", text = message, text_elements = new object[0] } }
                         },
                         context = new { inheritThreadSettings = true }
                     }
@@ -140,11 +140,11 @@ internal sealed class DesktopConnection : IDisposable
                 {
                     var packet = await ReadPacketAsync().ConfigureAwait(false);
                     if (IsDeliveryEvent(packet, target, owner, messageId))
-                        return new DeliveryReceipt(DeliveryState.Delivered, "已在原对话确认收到「继续」。");
+                        return new DeliveryReceipt(DeliveryState.Delivered, new UiText("已在原对话确认收到「继续」。", "The chat confirmed receipt of the message."));
                     if (responseSeen || Value(packet, "type") != "response" || Value(packet, "requestId") != requestId)
                         continue;
                     if (Success(packet, SendMethod, owner))
-                        return new DeliveryReceipt(DeliveryState.Submitted, "桌面端已确认提交。运行结果请看原对话。");
+                        return new DeliveryReceipt(DeliveryState.Submitted, new UiText("桌面端已确认提交。运行结果请看原对话。", "The desktop app accepted the message. Check the chat for the result."));
 
                     detail = Value(packet, "error") ?? "";
                     responseSeen = true;
@@ -154,9 +154,10 @@ internal sealed class DesktopConnection : IDisposable
             catch (Exception)
             {
                 if (detail == "no-client-found")
-                    return new DeliveryReceipt(DeliveryState.Failed, "目标对话已离线。请打开该对话后重新定时。");
+                    return new DeliveryReceipt(DeliveryState.Failed, new UiText("目标对话已离线。请打开该对话后重新定时。", "The chat is offline. Open it again before rescheduling."));
                 return new DeliveryReceipt(DeliveryState.Unconfirmed,
-                    "请在原对话核对「继续」。" + (detail.Length == 0 ? "" : " 回执：" + Brief(detail)));
+                    new UiText("请在原对话核对消息。" + (detail.Length == 0 ? "" : " " + Brief(detail)),
+                        "Check the original chat for the message." + (detail.Length == 0 ? "" : " " + Brief(detail))));
             }
         }
     }
@@ -206,20 +207,20 @@ internal sealed class DesktopConnection : IDisposable
         {
             if (!(error is TimeoutException || error is IOException || error is UnauthorizedAccessException))
                 throw;
-            throw new InvalidOperationException("无法连接 Codex 桌面端。请保持桌面端开启，并打开目标对话。", error);
+            throw new InvalidOperationException(UiText.Get("无法连接 Codex 桌面端。请保持桌面端开启，并打开目标对话。", "Could not connect to Codex. Keep the desktop app and the target chat open."), error);
         }
 
         var init = await RequestAsync("initialize", 0, new { clientType = "codex-resume-timer" },
             null, null, 4000).ConfigureAwait(false);
         clientId = Value(Child(init, "result"), "clientId");
         if (!Success(init, "initialize", null) || String.IsNullOrEmpty(clientId))
-            throw new InvalidOperationException("Codex 桌面端连接验证失败，请检查当前版本。");
+            throw new InvalidOperationException(UiText.Get("Codex 桌面端连接验证失败，请检查当前版本。", "Could not verify the desktop connection. Check your Codex version."));
 
         var response = await RequestAsync(OwnerMethod, 1,
             new { hostId = target.Host, conversationId = target.Id }, null, null, 5000).ConfigureAwait(false);
         var owner = Value(response, "handledByClientId");
         if (!Success(response, OwnerMethod, null) || String.IsNullOrEmpty(owner))
-            throw new InvalidOperationException("找不到已打开的目标对话。请在 Codex 桌面端打开该对话后重试。");
+            throw new InvalidOperationException(UiText.Get("找不到已打开的目标对话。请在 Codex 桌面端打开该对话后重试。", "Could not find the target chat. Open it in Codex and try again."));
         return owner;
     }
 
@@ -271,7 +272,7 @@ internal sealed class DesktopConnection : IDisposable
         await ReadAsync(size).ConfigureAwait(false);
         int length = BitConverter.ToInt32(size, 0);
         if (length < 1 || length > 256 * 1024 * 1024)
-            throw new IOException("Codex 桌面端返回了无法读取的数据。");
+            throw new IOException(UiText.Get("Codex 桌面端返回了无法读取的数据。", "Codex returned unreadable data."));
 
         if (length > MaxFrameSize)
         {
@@ -281,7 +282,7 @@ internal sealed class DesktopConnection : IDisposable
             {
                 int read = await pipe.ReadAsync(buffer, 0, Math.Min(length, buffer.Length)).ConfigureAwait(false);
                 if (read == 0)
-                    throw new IOException("Codex 桌面端连接已断开。");
+                    throw new IOException(UiText.Get("Codex 桌面端连接已断开。", "The Codex desktop connection closed."));
                 length -= read;
             }
             return null;
@@ -299,7 +300,7 @@ internal sealed class DesktopConnection : IDisposable
         {
             int read = await pipe.ReadAsync(bytes, offset, bytes.Length - offset).ConfigureAwait(false);
             if (read == 0)
-                throw new IOException("Codex 桌面端连接已断开。");
+                throw new IOException(UiText.Get("Codex 桌面端连接已断开。", "The Codex desktop connection closed."));
             offset += read;
         }
     }
@@ -344,9 +345,9 @@ internal enum DeliveryState { Delivered, Submitted, Queued, Failed, Unconfirmed 
 internal sealed class DeliveryReceipt
 {
     public readonly DeliveryState State;
-    public readonly string Detail;
+    public readonly UiText Detail;
 
-    public DeliveryReceipt(DeliveryState state, string detail)
+    public DeliveryReceipt(DeliveryState state, UiText detail)
     {
         State = state;
         Detail = detail;

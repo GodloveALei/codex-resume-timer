@@ -30,7 +30,8 @@ try {
         "/win32icon:$icon", "/resource:$icon,CodexResumeTimer.ico", "/resource:$license,LICENSE", "/out:$stagedExe",
         (Join-Path $PSScriptRoot 'CodexResumeTimer.cs'),
         (Join-Path $PSScriptRoot 'QueueWindow.cs'),
-        (Join-Path $PSScriptRoot 'CodexQueue.cs')
+        (Join-Path $PSScriptRoot 'CodexQueue.cs'),
+        (Join-Path $PSScriptRoot 'UiText.cs')
     )
     & $compiler @compilerArgs
     if ($LASTEXITCODE -ne 0) { throw 'The application could not be compiled.' }
