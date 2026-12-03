@@ -16,6 +16,9 @@ internal sealed class ResumeTimerForm : Form
     private static readonly Color Lavender = Color.FromArgb(231, 219, 255);
     private static readonly Color FieldFill = Color.FromArgb(251, 249, 255);
     private static readonly Color FieldBorder = Color.FromArgb(214, 202, 233);
+    private static readonly Color LanguageSurface = Color.FromArgb(246, 240, 255);
+    private const int SetRedrawMessage = 0x000B;
+    private const uint RefreshWindowAndChildren = 0x0485; // Invalidate, erase, include children and frame.
 
     private readonly TextBox link = new TextBox { MaxLength = 4096, Dock = DockStyle.Fill };
     private readonly TextBox alias = new TextBox { MaxLength = 80, Dock = DockStyle.Fill };
@@ -34,8 +37,8 @@ internal sealed class ResumeTimerForm : Form
     private readonly Label powerNote = LabelText("", 9F, Muted);
     private readonly Label empty = LabelText("", 10.5F, Muted);
     private readonly Label titlePreview = LabelText("", 8.8F, Muted);
-    private readonly RoundedButton chinese = MakeButton("中文", Color.White, Violet);
-    private readonly RoundedButton english = MakeButton("EN", Violet, Paper);
+    private readonly RoundedButton chinese = MakeButton("中文", Color.White, Violet, LanguageSurface);
+    private readonly RoundedButton english = MakeButton("EN", Violet, LanguageSurface, LanguageSurface);
     private readonly List<Action> translations = new List<Action>();
     private readonly TableLayoutPanel list = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1 };
     private readonly ToolTip tips = new ToolTip { AutoPopDelay = 12000 };
@@ -46,11 +49,18 @@ internal sealed class ResumeTimerForm : Form
     private string previewTitle;
     private string lookupLink;
     private Task<string> titleLookup;
+    private bool languageApplied;
     private bool binding;
     private bool sleepInhibited;
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern uint SetThreadExecutionState(uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr value, IntPtr data);
+
+    [DllImport("user32.dll")]
+    private static extern bool RedrawWindow(IntPtr window, IntPtr rectangle, IntPtr region, uint flags);
 
     public ResumeTimerForm()
     {
@@ -58,6 +68,7 @@ internal sealed class ResumeTimerForm : Form
         Font = new Font("Microsoft YaHei UI", 9.5F);
         ForeColor = Ink;
         BackColor = Paper;
+        DoubleBuffered = true;
         AutoScaleMode = AutoScaleMode.Font;
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(836, 616);
@@ -139,7 +150,7 @@ internal sealed class ResumeTimerForm : Form
 
     private Control BuildLanguageSwitch()
     {
-        var tray = new RoundedPanel(Color.FromArgb(246, 240, 255), 11)
+        var tray = new RoundedPanel(LanguageSurface, 11)
         {
             Size = new Size(108, 34), Anchor = AnchorStyles.Top | AnchorStyles.Right,
             Margin = new Padding(0, 4, 0, 0), Padding = new Padding(3)
@@ -163,22 +174,68 @@ internal sealed class ResumeTimerForm : Form
 
     private void SetLanguage(bool useEnglish)
     {
-        UiText.English = useEnglish;
-        Text = UiText.Get("Codex 定时继续", "Codex Resume Timer");
-        UpdateLanguageButton(chinese, !useEnglish);
-        UpdateLanguageButton(english, useEnglish);
-        foreach (var translate in translations)
-            translate();
-        UpdateTitlePreview();
-        notice.Text = noticeMessage.Text;
-        foreach (var row in jobs)
-            row.RefreshLanguage();
-        UpdateQueue();
+        if (languageApplied && UiText.English == useEnglish)
+            return;
+
+        IntPtr window = IsHandleCreated && Visible ? Handle : IntPtr.Zero;
+        var layouts = new List<Control>();
+        var queueLayouts = new List<Control>();
+        if (window != IntPtr.Zero)
+            SendMessage(window, SetRedrawMessage, IntPtr.Zero, IntPtr.Zero);
+
+        try
+        {
+            SuspendLayouts(this, layouts, queueLayouts);
+            UiText.English = useEnglish;
+            Text = UiText.Get("Codex 定时继续", "Codex Resume Timer");
+            UpdateLanguageButton(chinese, !useEnglish);
+            UpdateLanguageButton(english, useEnglish);
+            foreach (var translate in translations)
+                translate();
+            UpdateTitlePreview();
+            notice.Text = noticeMessage.Text;
+            foreach (var row in jobs)
+                row.RefreshLanguage();
+            UpdateQueue();
+            languageApplied = true;
+        }
+        finally
+        {
+            try
+            {
+                // The queue rows use fixed geometry for both languages.
+                for (int i = queueLayouts.Count - 1; i >= 0; i--)
+                    queueLayouts[i].ResumeLayout(false);
+                for (int i = layouts.Count - 1; i >= 0; i--)
+                    layouts[i].ResumeLayout(true);
+            }
+            finally
+            {
+                if (window != IntPtr.Zero)
+                {
+                    SendMessage(window, SetRedrawMessage, new IntPtr(1), IntPtr.Zero);
+                    RedrawWindow(window, IntPtr.Zero, IntPtr.Zero, RefreshWindowAndChildren);
+                }
+            }
+        }
+    }
+
+    private void SuspendLayouts(Control control, List<Control> layouts, List<Control> queueLayouts)
+    {
+        if (!control.HasChildren)
+            return;
+
+        if (control == list)
+            layouts = queueLayouts;
+        control.SuspendLayout();
+        layouts.Add(control);
+        foreach (Control child in control.Controls)
+            SuspendLayouts(child, layouts, queueLayouts);
     }
 
     private static void UpdateLanguageButton(RoundedButton button, bool selected)
     {
-        button.SetColors(selected ? Color.White : Violet, selected ? Violet : Color.FromArgb(246, 240, 255));
+        button.SetColors(selected ? Color.White : Violet, selected ? Violet : LanguageSurface);
         button.AccessibleDescription = selected ? UiText.Get("当前语言", "Current language") : null;
     }
 
@@ -235,7 +292,7 @@ internal sealed class ResumeTimerForm : Form
         aliasFrame.Margin = new Padding(0, 0, 0, 9);
         entry.Controls.Add(aliasFrame);
 
-        entry.Controls.Add(FieldLabel("发送文本（空白发送「继续」）", "Message (blank sends Continue)"));
+        entry.Controls.Add(FieldLabel("发送文本（若留空则发送「继续」）", "Message (blank sends Continue)"));
         var messageFrame = InputFrame(message, 49);
         messageFrame.Dock = DockStyle.Top;
         messageFrame.Margin = new Padding(0, 0, 0, 9);
@@ -286,7 +343,7 @@ internal sealed class ResumeTimerForm : Form
 
         var frame = new RoundedPanel(FieldFill, 7)
         {
-            Height = height, Outline = FieldBorder, Margin = Padding.Empty,
+            Height = height, Outline = FieldBorder, BackColor = Color.White, Margin = Padding.Empty,
             Padding = numeric != null ? new Padding(5, 6, 5, 3) : new Padding(8, 6, 8, 4)
         };
         input.BackColor = FieldFill;
@@ -389,7 +446,9 @@ internal sealed class ResumeTimerForm : Form
         titlePreview.Text = String.IsNullOrWhiteSpace(previewTitle)
             ? UiText.Get("在目标对话按 Ctrl+Alt+L 复制链接", "Copy the chat link with Ctrl+Alt+L")
             : previewTitle.Trim();
-        tips.SetToolTip(titlePreview, previewTitle);
+        string tooltip = previewTitle ?? "";
+        if (tips.GetToolTip(titlePreview) != tooltip)
+            tips.SetToolTip(titlePreview, tooltip);
     }
 
     private async Task AddAsync()
@@ -563,9 +622,9 @@ internal sealed class ResumeTimerForm : Form
         };
     }
 
-    internal static RoundedButton MakeButton(string text, Color color, Color background)
+    internal static RoundedButton MakeButton(string text, Color color, Color background, Color? surface = null)
     {
-        return new RoundedButton(text, color, background);
+        return new RoundedButton(text, color, background, surface ?? Color.White);
     }
 
     private static NumericUpDown Number(int max, int value, string name)
@@ -594,14 +653,15 @@ internal enum ScheduleState { Waiting, Sending, Delivered, Submitted, Queued, Fa
 
 internal sealed class ScheduleRow : RoundedPanel
 {
+    private static readonly Color RowSurface = Color.FromArgb(249, 245, 255);
     private static readonly Color WaitingBackground = Color.FromArgb(240, 233, 255);
     private static readonly Color WaitingText = Color.FromArgb(86, 55, 148);
     private readonly Label status = ResumeTimerForm.LabelText("", 10.5F, WaitingText, FontStyle.Bold);
     private readonly Label title = ResumeTimerForm.LabelText("", 10.8F, ResumeTimerForm.Ink, FontStyle.Bold);
     private readonly Label detail = ResumeTimerForm.LabelText("", 8.8F, ResumeTimerForm.Muted);
     private readonly Label preview = ResumeTimerForm.LabelText("", 8.8F, ResumeTimerForm.Muted);
-    private readonly Button delete = ResumeTimerForm.MakeButton("删除", ResumeTimerForm.Violet, Color.White);
-    private readonly RoundedPanel pill = new RoundedPanel(WaitingBackground, 12);
+    private readonly Button delete = ResumeTimerForm.MakeButton("删除", ResumeTimerForm.Violet, Color.White, RowSurface);
+    private readonly RoundedPanel pill = new RoundedPanel(WaitingBackground, 12) { BackColor = RowSurface };
     private readonly ToolTip tips;
     private readonly string label;
     private readonly string codexTitle;
@@ -614,7 +674,7 @@ internal sealed class ScheduleRow : RoundedPanel
 
     public ScheduleRow(ChatTarget target, string name, string codexTitle, string message, DateTimeOffset sendAt,
         ToolTip tooltips, Action<ScheduleRow> remove)
-        : base(Color.FromArgb(249, 245, 255), 14)
+        : base(RowSurface, 14)
     {
         Target = target;
         SendAt = sendAt;
@@ -707,13 +767,13 @@ internal sealed class ScheduleRow : RoundedPanel
             UiText.Get("对话 ", "Chat ") + Target.Id.Substring(Target.Id.Length - 8);
         string titleTip = codexTitle.Length > 0 && codexTitle != title.Text
             ? title.Text + "\n" + codexTitle : title.Text;
-        tips.SetToolTip(title, titleTip + "\n" + Target.Link);
+        SetTooltip(title, titleTip + "\n" + Target.Link);
         string text = stateMessage.Text;
         detail.Text = text.Replace("\r", " ").Replace("\n", " ");
-        tips.SetToolTip(detail, text);
+        SetTooltip(detail, text);
         string sample = Message.Length <= 300 ? Message : Message.Substring(0, 300) + "…";
         preview.Text = UiText.Get("消息 · ", "Message · ") + sample.Replace("\r", " ").Replace("\n", " ");
-        tips.SetToolTip(preview, sample);
+        SetTooltip(preview, sample);
         delete.Text = UiText.Get("删除", "Remove");
         delete.AccessibleName = UiText.Get("删除定时 ", "Remove timer for ") + title.Text;
         delete.Enabled = State != ScheduleState.Sending;
@@ -738,18 +798,27 @@ internal sealed class ScheduleRow : RoundedPanel
                 SetBadge(UiText.Get("待核对", "Check chat"), Color.FromArgb(255, 238, 204), Color.FromArgb(105, 67, 19));
                 break;
             default:
-                SetBadge("", WaitingBackground, WaitingText);
                 UpdateCountdown(DateTimeOffset.UtcNow);
+                SetBadge(status.Text, WaitingBackground, WaitingText);
                 break;
         }
+    }
+
+    private void SetTooltip(Control control, string text)
+    {
+        if (tips.GetToolTip(control) != text)
+            tips.SetToolTip(control, text);
     }
 
     private void SetBadge(string text, Color background, Color color)
     {
         status.Text = text;
         status.ForeColor = color;
-        pill.Fill = background;
-        pill.Invalidate(true);
+        if (pill.Fill != background)
+        {
+            pill.Fill = background;
+            pill.Invalidate(true);
+        }
     }
 }
 
@@ -806,13 +875,13 @@ internal sealed class RoundedButton : Button
     private bool hovering;
     private bool pressed;
 
-    public RoundedButton(string text, Color textColor, Color background)
+    public RoundedButton(string text, Color textColor, Color background, Color surface)
     {
-        SetStyle(ControlStyles.SupportsTransparentBackColor | ControlStyles.OptimizedDoubleBuffer |
-            ControlStyles.ResizeRedraw, true);
-        BackColor = Color.Transparent;
         UseVisualStyleBackColor = false;
         FlatStyle = FlatStyle.Flat;
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.Opaque |
+            ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        BackColor = surface;
         UseMnemonic = false;
         Text = text;
         SetColors(textColor, background);
@@ -820,6 +889,8 @@ internal sealed class RoundedButton : Button
 
     internal void SetColors(Color textColor, Color background)
     {
+        if (ForeColor == textColor && fill == background)
+            return;
         ForeColor = textColor;
         fill = background;
         Invalidate();
@@ -829,6 +900,9 @@ internal sealed class RoundedButton : Button
     {
         if (Width <= 1 || Height <= 1)
             return;
+
+        using (var surface = new SolidBrush(BackColor))
+            e.Graphics.FillRectangle(surface, ClientRectangle);
 
         var fillColor = !Enabled ? Color.FromArgb(235, 229, 246) :
             pressed ? ControlPaint.Dark(fill, 0.12F) :
